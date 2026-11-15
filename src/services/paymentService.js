@@ -248,11 +248,16 @@ class PaymentService {
 
     // 1. Ambil API Key Duitku dari system_settings (dashboard Super Admin) atau ENV
     const { map: settings } = await this.systemSettingRepository.getAll();
-    const apiKey = settings.duitku_api_key || process.env.DUITKU_API_KEY || '';
-    const configuredMerchantCode = settings.duitku_merchant_code || process.env.DUITKU_MERCHANT_CODE || '';
+    const apiKey = (settings.duitku_api_key || process.env.DUITKU_API_KEY || '').trim();
+    const configuredMerchantCode = (settings.duitku_merchant_code || process.env.DUITKU_MERCHANT_CODE || '').trim();
 
-    // Jika merchant code di konfigurasi diisi, pastikan cocok
-    if (configuredMerchantCode && merchantCode !== configuredMerchantCode) {
+    // Tolak callback jika kredensial sistem belum dikonfigurasi (mencegah bypass signature dengan kunci kosong)
+    if (!apiKey || !configuredMerchantCode) {
+      throw new BadRequestError('Konfigurasi kredensial gateway Duitku belum disetel di server.');
+    }
+
+    // Pastikan merchant code callback cocok dengan konfigurasi
+    if (merchantCode !== configuredMerchantCode) {
       throw new BadRequestError('Merchant code callback tidak cocok.');
     }
 

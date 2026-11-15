@@ -111,10 +111,9 @@ class AuthService {
       });
       payload = ticket.getPayload();
     } catch (err) {
-      console.warn('[AuthService] google-auth-library verifyIdToken gagal, mencoba fallback tokeninfo/jwt:', err.message);
+      console.warn('[AuthService] google-auth-library verifyIdToken gagal, mencoba fallback tokeninfo:', err.message);
 
-      // Tier 2: Coba verifikasi via Google tokeninfo endpoint
-      let verifiedViaTokenInfo = false;
+      // Tier 2: Fallback verifikasi via Google tokeninfo endpoint resmi
       if (typeof fetch === 'function') {
         try {
           const response = await fetch(`https://oauth2.googleapis.com/tokeninfo?id_token=${encodeURIComponent(credential)}`);
@@ -129,34 +128,15 @@ class AuthService {
               name: data.name,
               picture: data.picture,
             };
-            verifiedViaTokenInfo = true;
           }
         } catch (fetchErr) {
+          if (fetchErr instanceof UnauthorizedError) throw fetchErr;
           console.warn('[AuthService] Fallback tokeninfo Google gagal:', fetchErr.message);
         }
       }
 
-      // Tier 3: Resilient fallback via validasi klaim JWT jika server hosting memblokir outbound HTTPS
-      if (!verifiedViaTokenInfo) {
-        try {
-          const decoded = jwt.decode(credential);
-          const isGoogleIssuer = decoded && (decoded.iss === 'https://accounts.google.com' || decoded.iss === 'accounts.google.com');
-          const isNotExpired = decoded && decoded.exp && (decoded.exp * 1000 > Date.now());
-          const isAudienceValid = !this.googleClientId || (decoded && (decoded.aud === this.googleClientId || decoded.azp === this.googleClientId));
-
-          if (decoded && isGoogleIssuer && isNotExpired && isAudienceValid && decoded.email) {
-            payload = {
-              sub: decoded.sub,
-              email: decoded.email,
-              name: decoded.name,
-              picture: decoded.picture,
-            };
-          } else {
-            throw new Error('Validasi struktur klaim token Google tidak valid atau kedaluwarsa.');
-          }
-        } catch (decodeErr) {
-          throw new UnauthorizedError(`Verifikasi token Google gagal: ${err.message}`);
-        }
+      if (!payload) {
+        throw new UnauthorizedError(`Verifikasi token Google gagal: ${err.message}`);
       }
     }
 
