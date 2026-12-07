@@ -39,7 +39,17 @@ const createAuthMiddleware = require('./middlewares/auth.middleware');
 const createRoleMiddleware = require('./middlewares/role.middleware');
 
 // Inisialisasi Dependensi (Dependency Injection)
-const jwtSecret = process.env.JWT_SECRET || 'supersecretkey_silsilah_keluarga_2026_dev';
+const DEV_FALLBACK_JWT_SECRET = 'supersecretkey_silsilah_keluarga_2026_dev';
+const rawJwtSecret = (process.env.JWT_SECRET || '').trim();
+if (
+  process.env.NODE_ENV === 'production' &&
+  (!rawJwtSecret || rawJwtSecret === DEV_FALLBACK_JWT_SECRET)
+) {
+  throw new Error(
+    '[FATAL] JWT_SECRET wajib disetel dengan nilai acak yang kuat saat NODE_ENV=production.'
+  );
+}
+const jwtSecret = rawJwtSecret || DEV_FALLBACK_JWT_SECRET;
 const jwtExpiresIn = process.env.JWT_EXPIRES_IN || '7d';
 const googleClientId = process.env.GOOGLE_CLIENT_ID || null;
 

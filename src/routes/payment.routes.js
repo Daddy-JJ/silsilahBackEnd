@@ -21,11 +21,21 @@ function createPaymentRoutes({ paymentController, authMiddleware }) {
   router.post('/duitku/callback', paymentController.duitkuCallback);
   router.post('/callback', paymentController.duitkuCallback);
 
-  // 4. Terproteksi: Cek status transaksi pembayaran
+  // 4. Terproteksi: Daftar transaksi milik pengguna yang sedang login
+  router.get('/my-transactions', authMiddleware, paymentController.getUserTransactions);
+
+  // 5. Terproteksi: Cek status transaksi pembayaran
   router.get(
     '/transactions/:merchantOrderId',
     authMiddleware,
     paymentController.getTransactionStatus
+  );
+
+  // 6. Khusus mode dev/sandbox lokal: Simulasi pembayaran untuk reference SIM-
+  router.post(
+    '/transactions/:merchantOrderId/simulate',
+    authMiddleware,
+    paymentController.simulatePayment
   );
 
   return router;

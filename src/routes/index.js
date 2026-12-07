@@ -33,9 +33,16 @@ function createApiRouter(container) {
     });
   });
 
-  // SMTP Diagnostic & Handshake test endpoint: /api/v1/health/smtp (?send_to=your@email.com)
-  router.get('/health/smtp', async (req, res) => {
+  // SMTP Diagnostic & Handshake test endpoint (khusus SUPER_ADMIN): /api/v1/health/smtp (?send_to=your@email.com)
+  router.get('/health/smtp', container.authMiddleware, async (req, res) => {
     try {
+      if (req.user?.system_role !== 'SUPER_ADMIN') {
+        return res.status(403).json({
+          success: false,
+          message: 'Forbidden: Hanya Super Admin yang dapat mengakses diagnostik SMTP.',
+        });
+      }
+
       const { send_to } = req.query;
       const verifyResult = await container.emailService.verifyConnection();
 

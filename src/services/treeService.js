@@ -12,11 +12,16 @@ class TreeService {
   }
 
   async createTree(userId, { nama_silsilah }) {
-    // Batasan Fase 1: Max 1 semesta keluarga yang dibuat per user
-    const ownedTreesCount = await this.treeRepository.countOwnedTrees(userId);
-    if (ownedTreesCount >= 1) {
+    const ownedTrees = await this.treeRepository.getOwnedTreesByUser(userId);
+    const maxAllowedTrees = Math.max(
+      1,
+      ...ownedTrees.map((t) => Number(t.max_trees || 1))
+    );
+    if (ownedTrees.length >= maxAllowedTrees) {
       throw new ForbiddenError(
-        'Under development: Batas fase ini adalah maksimal 1 semesta keluarga per akun. Nantikan update dari kami!'
+        maxAllowedTrees <= 1
+          ? 'Kapasitas pohon keluarga paket Dasar maksimal 1 pohon. Tingkatkan ke Paket Keluarga Besar (2 pohon) atau Dinasti (4 pohon) untuk membuat pohon tambahan.'
+          : `Batas maksimum ${maxAllowedTrees} pohon keluarga untuk paket aktif Anda sudah tercapai.`
       );
     }
 
@@ -133,22 +138,23 @@ class TreeService {
       throw new BadRequestError('Anda tidak dapat mengundang akun Anda sendiri.');
     }
 
-    // Batasan Fase 1: Max 1 kolaborator tambahan (aktif + pending) per semesta keluarga
+    const tree = await this.treeRepository.findById(treeId);
+    if (!tree) {
+      throw new NotFoundError('Pohon silsilah tidak ditemukan.');
+    }
+
+    // Batas kolaborator mengikuti paket aktif pohon (Dasar 1, Keluarga Besar 3, Dinasti 5)
+    const maxCollaborators = Number(tree.max_collaborators || 1);
     const currentInvitedCount = await this.treeRepository.countInvitedCollaborators(treeId);
     let pendingCount = 0;
     if (this.treeInvitationRepository) {
       pendingCount = await this.treeInvitationRepository.countPendingByTreeId(treeId);
     }
 
-    if (currentInvitedCount + pendingCount >= 1) {
+    if (currentInvitedCount + pendingCount >= maxCollaborators) {
       throw new ForbiddenError(
-        'Under development: Batas fase ini adalah maksimal 1 kolaborator per semesta keluarga. Batalkan undangan tertunda atau nantikan update fase multi-kolaborator dari kami!'
+        `Kuota kolaborator pada pohon ini (${maxCollaborators} orang) sudah penuh. Batalkan undangan tertunda atau tingkatkan paket Anda.`
       );
-    }
-
-    const tree = await this.treeRepository.findById(treeId);
-    if (!tree) {
-      throw new NotFoundError('Pohon silsilah tidak ditemukan.');
     }
 
     const appFrontendUrl = getFrontendUrl();

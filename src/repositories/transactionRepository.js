@@ -97,6 +97,20 @@ class TransactionRepository {
     return this.findByMerchantOrderId(orderId, conn);
   }
 
+  async findByUserId(userId, limit = 30, conn = null) {
+    const sql = `
+      SELECT t.*, p.kode_paket, p.nama_paket, p.target_max_members, tr.nama_silsilah
+      FROM transactions t
+      LEFT JOIN upgrade_plans p ON t.plan_id = p.id
+      LEFT JOIN trees tr ON t.tree_id = tr.id
+      WHERE t.user_id = ?
+      ORDER BY t.created_at DESC
+      LIMIT ?
+    `;
+    const [rows] = await this._getExecutor(conn).query(sql, [userId, Number(limit)]);
+    return rows;
+  }
+
   async findAll(limit = 50, offset = 0, conn = null) {
     const sql = `
       SELECT t.*, u.nama_lengkap as user_nama, p.nama_paket, tr.nama_silsilah

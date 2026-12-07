@@ -11,6 +11,9 @@ const pino = require('pino');
 
 const app = express();
 
+// Trust reverse proxy (cPanel Apache/Nginx/Cloudflare) agar rate limiter membaca IP klien asli
+app.set('trust proxy', 1);
+
 const logger = pino({ level: process.env.LOG_LEVEL || 'info' });
 
 // Middlewares

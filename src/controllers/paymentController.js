@@ -37,11 +37,35 @@ class PaymentController {
     }
   };
 
+  getUserTransactions = async (req, res, next) => {
+    try {
+      const txs = await this.paymentService.getUserTransactions(req.user.id);
+      return sendSuccess(res, txs, 'Riwayat transaksi Anda berhasil diambil');
+    } catch (err) {
+      next(err);
+    }
+  };
+
   getTransactionStatus = async (req, res, next) => {
     try {
       const { merchantOrderId } = req.params;
-      const tx = await this.paymentService.getTransactionStatus(merchantOrderId);
+      const tx = await this.paymentService.getTransactionStatus(merchantOrderId, req.user);
       return sendSuccess(res, tx, 'Status transaksi berhasil diambil');
+    } catch (err) {
+      next(err);
+    }
+  };
+
+  simulatePayment = async (req, res, next) => {
+    try {
+      const { merchantOrderId } = req.params;
+      const { resultCode = '00' } = req.body || {};
+      const result = await this.paymentService.simulateLocalPayment(
+        merchantOrderId,
+        req.user,
+        resultCode
+      );
+      return sendSuccess(res, result, result.message);
     } catch (err) {
       next(err);
     }

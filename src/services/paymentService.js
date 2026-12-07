@@ -109,9 +109,11 @@ class PaymentService {
       'https://api.silsilahkeluarga.id/api/v1/payments/duitku/callback';
 
     const defaultFrontendUrl = getFrontendUrl();
-    const defaultReturnUrl =
-      returnUrl ||
-      `${defaultFrontendUrl}/trees/${treeId}?payment=finish`;
+    const baseReturnUrl = returnUrl || defaultFrontendUrl;
+    const returnSep = baseReturnUrl.includes('?') ? '&' : '?';
+    const defaultReturnUrl = baseReturnUrl.includes('merchantOrderId=') || baseReturnUrl.includes('orderId=')
+      ? baseReturnUrl
+      : `${baseReturnUrl}${returnSep}payment=finish&orderId=${encodeURIComponent(merchantOrderId)}`;
 
     // Pisahkan nama depan dan nama belakang untuk Duitku customerDetail
     const nameParts = (user.nama_lengkap || 'Pengguna Silsilah').trim().split(/\s+/);
@@ -216,12 +218,16 @@ class PaymentService {
       merchantOrderId,
       reference,
       paymentUrl,
+      isSimulator: Boolean(isTestCredentials || !merchantCode || !apiKey || String(reference || '').startsWith('SIM-')),
       amount: finalAmount,
       environment,
       plan: {
         id: plan.id,
+        kode_paket: plan.kode_paket,
         nama_paket: plan.nama_paket,
         target_max_members: plan.target_max_members,
+        target_max_trees: plan.target_max_trees,
+        target_max_collaborators: plan.target_max_collaborators,
       },
     };
   }
@@ -417,12 +423,119 @@ class PaymentService {
     }
   }
 
-  async getTransactionStatus(merchantOrderId) {
+  async getUserTransactions(userId) {
+    return this.transactionRepository.findByUserId(userId, 30);
+  }
+
+  async getTransactionStatus(merchantOrderId, requesterUser = null) {
     const tx = await this.transactionRepository.findByMerchantOrderId(merchantOrderId);
     if (!tx) {
       throw new NotFoundError('Transaksi tidak ditemukan.');
     }
+    if (
+      requesterUser &&
+      tx.user_id !== requesterUser.id &&
+      requesterUser.system_role !== 'SUPER_ADMIN'
+    ) {
+      throw new ForbiddenError('Anda tidak berhak melihat status transaksi ini.');
+    }
     return tx;
+  }
+
+  /**
+   * Simulator Pembayaran Lokal (khusus mode pengembangan + referensi SIM- sandbox lokal)
+   * Menjalankan alur transaksi DB persis seperti webhook callback Duitku tanpa mengubah aturan produksi.
+   */
+  async simulateLocalPayment(merchantOrderId, requesterUser, resultCode = '00') {
+    if (process.env.NODE_ENV === 'production') {
+      throw new ForbiddenError('Simulasi pembayaran lokal dinonaktifkan pada mode production.');
+    }
+
+    const { map: settings } = await this.systemSettingRepository.getAll();
+    const env = settings.duitku_environment || process.env.DUITKU_ENV || 'sandbox';
+    if (env !== 'sandbox') {
+      throw new ForbiddenError('Simulasi hanya diizinkan saat gateway berada dalam mode sandbox.');
+    }
+
+    const conn = await this.pool.getConnection();
+    try {
+      await conn.beginTransaction();
+      const tx = await this.transactionRepository.findByMerchantOrderIdWithLock(merchantOrderId, conn);
+      if (!tx) {
+        throw new NotFoundError(`Transaksi '${merchantOrderId}' tidak ditemukan.`);
+      }
+      if (
+        tx.user_id !== requesterUser.id &&
+        requesterUser.system_role !== 'SUPER_ADMIN'
+      ) {
+        throw new ForbiddenError('Anda tidak berhak memproses simulasi untuk pesanan ini.');
+      }
+      if (!String(tx.duitku_reference || '').startsWith('SIM-')) {
+        throw new ForbiddenError('Transaksi gateway nyata harus diselesaikan melalui Duitku.');
+      }
+
+      if (tx.status === 'SUCCESS') {
+        await conn.commit();
+        return {
+          success: true,
+          message: 'Transaksi sudah terverifikasi sebelumnya.',
+          merchantOrderId,
+          status: 'SUCCESS',
+        };
+      }
+
+      if (resultCode === '00') {
+        const now = new Date();
+        await this.transactionRepository.updateStatus(
+          merchantOrderId,
+          'SUCCESS',
+          { paid_at: now, duitku_reference: tx.duitku_reference },
+          conn
+        );
+
+        const [trees] = await conn.query('SELECT * FROM trees WHERE id = ? FOR UPDATE', [tx.tree_id]);
+        if (trees.length === 0) {
+          throw new NotFoundError('Pohon keluarga terkait transaksi ini tidak ditemukan.');
+        }
+
+        const currentTree = trees[0];
+        const newMaxMembers = tx.target_max_members
+          ? Math.max(currentTree.max_members, tx.target_max_members)
+          : currentTree.max_members;
+
+        await conn.query(
+          `UPDATE trees
+           SET max_members = ?,
+               membership_plan = ?,
+               membership_status = 'ACTIVE',
+               membership_expires_at = DATE_ADD(GREATEST(COALESCE(membership_expires_at, NOW()), NOW()), INTERVAL 1 YEAR)
+           WHERE id = ?`,
+          [newMaxMembers, tx.kode_paket || 'KELUARGA_BESAR', tx.tree_id]
+        );
+
+        await conn.commit();
+        return {
+          success: true,
+          message: 'Pembayaran simulasi berhasil diverifikasi dan kuota pohon telah ditingkatkan.',
+          merchantOrderId,
+          status: 'SUCCESS',
+        };
+      } else {
+        await this.transactionRepository.updateStatus(merchantOrderId, 'FAILED', {}, conn);
+        await conn.commit();
+        return {
+          success: false,
+          message: 'Pembayaran simulasi dibatalkan.',
+          merchantOrderId,
+          status: 'FAILED',
+        };
+      }
+    } catch (error) {
+      await conn.rollback();
+      throw error;
+    } finally {
+      conn.release();
+    }
   }
 }
 

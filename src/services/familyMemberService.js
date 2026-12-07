@@ -54,12 +54,15 @@ class FamilyMemberService {
 
       // 2. Cek Aturan Bisnis: Hard Limit Kuota Nodes per tree_id
       const currentCount = await this.familyMemberRepository.countByTreeIdWithLock(treeId, conn);
-      const maxAllowed = tree.max_members || 30;
+      const rawMaxAllowed = Number(tree.max_members || 30);
+      const maxAllowed = tree.is_expired ? Math.min(rawMaxAllowed, 30) : rawMaxAllowed;
 
       if (currentCount >= maxAllowed) {
         throw new UnprocessableEntityError(
-          `Under development: Batas fase ini adalah maksimal ${maxAllowed} anggota keluarga per semesta. Nantikan update dari kami!`,
-          { currentCount, maxAllowed }
+          tree.is_expired
+            ? `Masa aktif paket pohon ini telah berakhir sehingga batas tambah anggota kembali ke paket Dasar (${maxAllowed} orang). Perpanjang paket untuk menambah anggota baru.`
+            : `Kapasitas anggota keluarga (${maxAllowed} orang) pada pohon ini sudah penuh. Tingkatkan paket keanggotaan untuk menambah anggota baru.`,
+          { currentCount, maxAllowed, isExpired: Boolean(tree.is_expired) }
         );
       }
 
